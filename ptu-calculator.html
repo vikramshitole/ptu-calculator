@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en-US" dir="ltr">
+<head>
+<meta charset="utf-8"><meta name="MSRAI_Label_c3feb43e-95d4-42a1-ae97-85d136991a95_AI_Disclosure" content="Made with AI">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Azure OpenAI PTU Calculator</title>
+<style>
+:root{--bg:#f5f7fa;--card:#ffffff;--fg:#1b1f24;--muted:#5b6672;--border:#d6dce3;--accent:#0f6cbd;--accent-bg:#e8f1fb;--warn:#8a5300;--warn-bg:#fff4e0;}
+@media (prefers-color-scheme: dark){:root{--bg:#15181c;--card:#1f2329;--fg:#e8eaed;--muted:#9aa4ae;--border:#353b43;--accent:#5aa9f0;--accent-bg:#1c2b3b;--warn:#ffc46b;--warn-bg:#3a2d14;}}
+*{box-sizing:border-box}
+body{margin:0;font-family:"Segoe UI",system-ui,sans-serif;background:var(--bg);color:var(--fg);line-height:1.45}
+main{max-inline-size:900px;margin:0 auto;padding:24px 16px 48px}
+h1{font-size:1.5rem;margin:0 0 4px}
+.sub{color:var(--muted);margin:0 0 20px;font-size:.92rem}
+.card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:18px 20px;margin-block-end:16px}
+.card h2{font-size:1rem;margin:0 0 12px}
+.tabs{display:flex;gap:8px;margin-block-end:16px;flex-wrap:wrap}
+.tabs button{font:inherit;padding:8px 14px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--fg);cursor:pointer}
+.tabs button[aria-selected="true"]{background:var(--accent);border-color:var(--accent);color:#fff}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px 16px}
+label{display:block;font-size:.85rem;color:var(--muted);margin-block-end:4px}
+input,select{inline-size:100%;font:inherit;padding:8px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--fg)}
+.hint{font-size:.78rem;color:var(--muted);margin-block-start:3px}
+.params{display:flex;flex-wrap:wrap;gap:8px;margin-block-start:14px}
+.chip{background:var(--accent-bg);color:var(--fg);border-radius:999px;padding:4px 10px;font-size:.8rem}
+.result{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
+.kpi{background:var(--accent-bg);border-radius:8px;padding:12px 14px}
+.kpi .v{font-size:1.5rem;font-weight:600}
+.kpi .l{font-size:.8rem;color:var(--muted)}
+.kpi.main{outline:2px solid var(--accent)}
+.steps{font-family:Consolas,monospace;font-size:.85rem;white-space:pre-wrap;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:10px 12px;margin-block-start:14px}
+.warn{background:var(--warn-bg);color:var(--warn);border-radius:6px;padding:8px 12px;margin-block-start:12px;font-size:.88rem}
+.hidden{display:none}
+footer{font-size:.78rem;color:var(--muted)}
+</style>
+</head>
+<body>
+<main>
+<h1>Azure OpenAI PTU Calculator</h1>
+<p class="sub">Estimates based on Microsoft Learn: “Determine PTU sizing for a workload” (last updated 09/23/2026). Benchmark against real traffic before you buy.</p>
+
+<div class="tabs" role="tablist">
+  <button id="tabPtu" role="tab" aria-selected="true">PTUs required</button>
+  <button id="tabRpm" role="tab" aria-selected="false">Requests/min for given PTUs</button>
+</div>
+
+<section class="card">
+  <h2>Model &amp; deployment</h2>
+  <div class="grid">
+    <div><label for="model">Model</label><select id="model"></select></div>
+    <div><label for="dtype">Deployment type</label>
+      <select id="dtype">
+        <option value="global">Global Provisioned</option>
+        <option value="dz" selected>Data Zone Provisioned</option>
+        <option value="reg">Regional Provisioned</option>
+      </select></div>
+    <div><label for="cache">Cache rate (%)</label><input id="cache" type="number" min="0" max="100" step="1" value="0">
+      <div class="hint">Share of input tokens served from the prompt cache.</div></div>
+    <div id="ctxWrap" class="hidden"><label for="ctx">Context (GPT-6 only)</label>
+      <select id="ctx"><option value="short">Short context</option><option value="long">Long context</option></select></div>
+  </div>
+  <div class="params" id="params"></div>
+</section>
+
+<section class="card" id="inPtu">
+  <h2>Workload (tokens per minute)</h2>
+  <div class="grid">
+    <div><label for="inTpm">Input TPM</label><input id="inTpm" type="number" min="0" step="1000" value="200000"></div>
+    <div><label for="outTpm">Output TPM</label><input id="outTpm" type="number" min="0" step="1000" value="20000"></div>
+  </div>
+</section>
+
+<section class="card hidden" id="inRpm">
+  <h2>PTUs &amp; request shape</h2>
+  <div class="grid">
+    <div><label for="ptus">PTUs deployed</label><input id="ptus" type="number" min="0" step="5" value="110"></div>
+    <div><label for="inTok">Avg input tokens per request</label><input id="inTok" type="number" min="0" step="10" value="200"></div>
+    <div><label for="outTok">Avg output tokens per request</label><input id="outTok" type="number" min="0" step="10" value="20"></div>
+  </div>
+</section>
+
+<section class="card">
+  <h2>Result</h2>
+  <div class="result" id="result"></div>
+  <div id="warn"></div>
+  <div class="steps" id="steps"></div>
+</section>
+
+<section class="card">
+  <h2>Cost estimate</h2>
+  <div class="grid">
+    <div><label for="term">Reservation term</label>
+      <select id="term"><option value="month">Monthly reservation</option><option value="year">Yearly reservation</option></select></div>
+    <div><label for="price">Price per PTU (USD, per term)</label><input id="price" type="number" min="0" step="1">
+      <div class="hint" id="priceHint"></div></div>
+    <div><label for="hourly">Hourly rate per PTU (USD, for comparison)</label><input id="hourly" type="number" min="0" step="0.01"></div>
+  </div>
+  <div class="result" id="cost" style="margin-block-start:14px"></div>
+  <div class="steps" id="costSteps"></div>
+  <div class="hint" style="margin-block-start:8px">Default prices are published USD list prices (GPT-5.5 rates as of Oct 2026); they may differ by model, region, currency and agreement. Edit them to match the Azure pricing page or your quote. PTUs deployed above the reserved quantity bill at the hourly rate. 1 month = 730 hours.</div>
+</section>
+
+<footer>Formula: Normalized TPM = Input TPM × (1 − cache) + Output TPM × output-to-input ratio; PTUs = Normalized TPM ÷ Input TPM per PTU, rounded up to the scale increment and at least the minimum deployment. GPT-6 family uses normalized token weights (cached input weighted, not deducted). Cache writes and image models are not modelled.</footer>
+</main>
+
+<script>
+// [name, gdzMin, gdzInc, regMin, regInc, tpmPerPtu, outRatio, gpt6CachedShort (null if not GPT-6)]
+const MODELS = [
+  ["gpt-6.2-sol (2026-11-17)",15,5,25,25,2950,null,0.05],
+  ["gpt-6.2-astra (2026-11-17)",15,5,25,25,750,null,0.05],
+  ["gpt-6.1-sol (2026-09-29)",15,5,25,25,3000,null,0.05],
+  ["gpt-6-sol (2026-09-22)",15,5,15,5,3000,null,0.1],
+  ["gpt-6-luna (2026-09-22)",15,5,15,5,59400,null,0.1],
+  ["gpt-6-astra (2026-09-03)",15,5,25,25,600,null,0.1],
+  ["gpt-5.6-luna (2026-07-09)",15,5,15,5,30000,6,null],
+  ["gpt-5.6-terra (2026-07-09)",15,5,15,5,3000,6,null],
+  ["gpt-5.6-sol (2026-07-09)",15,5,15,5,1200,6,null],
+  ["gpt-5.5 (2026-04-24)",15,5,50,50,1200,6,null],
+  ["gpt-5.4 (2026-03-05)",15,5,50,50,2400,6,null],
+  ["gpt-5.4-mini (2026-03-17)",15,5,25,25,7900,6,null],
+  ["gpt-5.3-codex (2026-02-24)",15,5,50,50,3400,8,null],
+  ["gpt-5.2 (2025-12-11)",15,5,50,50,3400,8,null],
+  ["gpt-5.2-codex (2026-01-14)",15,5,50,50,3400,8,null],
+  ["gpt-5.1 (2025-11-13)",15,5,50,50,4750,8,null],
+  ["gpt-5.1-codex (2025-11-13)",15,5,50,50,4750,8,null],
+  ["gpt-5 (2025-08-07)",15,5,50,50,4750,8,null],
+  ["gpt-5-mini (2025-08-07)",15,5,25,25,23750,8,null],
+  ["gpt-4.1 (2025-04-14)",15,5,50,50,3000,4,null],
+  ["gpt-4.1-mini (2025-04-14)",15,5,25,25,14900,4,null],
+  ["gpt-4.1-nano (2025-04-14)",15,5,25,25,59400,4,null],
+  ["o3 (2025-04-16)",15,5,50,50,3000,4,null],
+  ["o4-mini (2025-04-16)",15,5,25,25,5400,4,null],
+  ["gpt-4o",15,5,50,50,2500,4,null],
+  ["gpt-4o-mini",15,5,25,25,37000,4,null],
+  ["o3-mini",15,5,25,25,2500,4,null],
+  ["o1",15,5,25,50,230,4,null],
+  ["Llama-3.3-70B-Instruct",100,100,null,null,8450,4,null]
+];
+// Default USD list prices per PTU: [hourly, monthly reservation, yearly reservation]
+const PRICES = {global:[1,260,2652], dz:[1.1,286,2916], reg:[2,286,2916]};
+const $ = id => document.getElementById(id);
+const fmt = (n, d=0) => Number.isFinite(n) ? n.toLocaleString("en-US",{maximumFractionDigits:d,minimumFractionDigits:0}) : "—";
+let mode = "ptu";
+
+MODELS.forEach((m,i)=>{const o=document.createElement("option");o.value=i;o.textContent=m[0];$("model").appendChild(o);});
+$("model").value = MODELS.findIndex(m=>m[0].startsWith("gpt-5.2 ("));
+
+function weights(m){
+  // returns {inW, cachedW, outW, isG6}
+  const long = $("ctx").value === "long";
+  if (m[7] !== null){
+    return long ? {inW:2, cachedW:m[7]*2, outW:7.5, isG6:true} : {inW:1, cachedW:m[7], outW:5, isG6:true};
+  }
+  return {inW:1, cachedW:0, outW:m[6], isG6:false};
+}
+function deployRules(m){
+  const reg = $("dtype").value === "reg";
+  return reg ? {min:m[3], inc:m[4], label:"Regional"} : {min:m[1], inc:m[2], label:$("dtype").value==="global"?"Global":"Data Zone"};
+}
+function num(id){const v=parseFloat($(id).value);return Number.isFinite(v)&&v>=0?v:0;}
+
+function calc(){
+  const m = MODELS[+$("model").value];
+  const w = weights(m), r = deployRules(m);
+  const cache = Math.min(Math.max(num("cache"),0),100)/100;
+  $("ctxWrap").classList.toggle("hidden", !w.isG6);
+  $("params").innerHTML = "";
+  [["Input TPM per PTU", fmt(m[5])],
+   ["Output weight", w.outW+"×"],
+   ["Cached input weight", w.isG6 ? w.cachedW+"×" : "0× (deducted)"],
+   ["Min PTU ("+r.label+")", r.min ?? "N/A"],
+   ["Scale increment", r.inc ?? "N/A"]].forEach(([k,v])=>{
+     const s=document.createElement("span");s.className="chip";s.textContent=k+": "+v;$("params").appendChild(s);});
+
+  const warns = [];
+  if (r.min === null) warns.push(m[0]+" is not offered as Regional Provisioned. Choose Global or Data Zone.");
+  const res = $("result"); res.innerHTML = "";
+  const kpi = (l,v,main)=>{const d=document.createElement("div");d.className="kpi"+(main?" main":"");d.innerHTML='<div class="v"></div><div class="l"></div>';d.firstChild.textContent=v;d.lastChild.textContent=l;res.appendChild(d);};
+  let steps = "", deployed = NaN;
+
+  if (mode === "ptu"){
+    const inT = num("inTpm"), outT = num("outTpm");
+    const nIn = inT*(1-cache)*w.inW + inT*cache*w.cachedW;
+    const nOut = outT*w.outW;
+    const norm = nIn + nOut;
+    const raw = norm / m[5];
+    const dep = (r.min===null) ? NaN : Math.max(r.min, Math.ceil(raw/r.inc - 1e-9)*r.inc);
+    deployed = dep;
+    kpi("PTUs to deploy (rounded)", fmt(dep), true);
+    kpi("Raw PTUs", fmt(raw,2));
+    kpi("Normalized TPM", fmt(norm));
+    kpi("Utilization at deployed PTUs", Number.isFinite(dep)&&dep>0 ? fmt(raw/dep*100,1)+"%" : "—");
+    steps = "Normalized TPM = "+fmt(inT)+" × (1 − "+fmt(cache*100)+"%) × "+w.inW
+      + (w.isG6 && cache>0 ? " + "+fmt(inT)+" × "+fmt(cache*100)+"% × "+w.cachedW : "")
+      + " + "+fmt(outT)+" × "+w.outW+" = "+fmt(norm)
+      + "\nRaw PTUs = "+fmt(norm)+" ÷ "+fmt(m[5])+" = "+fmt(raw,2)
+      + "\nDeploy = max("+(r.min??"N/A")+", ceil to "+(r.inc??"N/A")+") = "+fmt(dep);
+  } else {
+    const p = num("ptus"), inTok = num("inTok"), outTok = num("outTok");
+    deployed = p;
+    const capacity = p * m[5];
+    const perReq = inTok*(1-cache)*w.inW + inTok*cache*w.cachedW + outTok*w.outW;
+    const rpm = perReq>0 ? capacity/perReq : NaN;
+    kpi("Max requests per minute", fmt(Math.floor(rpm)), true);
+    kpi("Requests per second", fmt(rpm/60,2));
+    kpi("Input TPM at that RPM", fmt(rpm*inTok));
+    kpi("Output TPM at that RPM", fmt(rpm*outTok));
+    if (r.min!==null){
+      if (p < r.min) warns.push(fmt(p)+" PTUs is below the minimum deployment of "+r.min+" for "+r.label+".");
+      else if (p % r.inc !== 0) warns.push(fmt(p)+" PTUs is not a valid size; "+r.label+" deployments scale in steps of "+r.inc+".");
+    }
+    steps = "Capacity = "+fmt(p)+" PTU × "+fmt(m[5])+" = "+fmt(capacity)+" normalized TPM"
+      + "\nPer request = "+fmt(inTok)+" × (1 − "+fmt(cache*100)+"%) × "+w.inW
+      + (w.isG6 && cache>0 ? " + "+fmt(inTok)+" × "+fmt(cache*100)+"% × "+w.cachedW : "")
+      + " + "+fmt(outTok)+" × "+w.outW+" = "+fmt(perReq,2)+" normalized tokens"
+      + "\nMax RPM = "+fmt(capacity)+" ÷ "+fmt(perReq,2)+" = "+fmt(rpm,2);
+  }
+  $("steps").textContent = steps;
+  $("warn").innerHTML = "";
+  costCalc(deployed);
+  warns.forEach(t=>{const d=document.createElement("div");d.className="warn";d.textContent=t;$("warn").appendChild(d);});
+}
+
+const money = n => Number.isFinite(n) ? "$"+n.toLocaleString("en-US",{minimumFractionDigits:0,maximumFractionDigits:2}) : "—";
+function setDefaultPrices(){
+  const pr = PRICES[$("dtype").value], yr = $("term").value==="year";
+  $("price").value = yr ? pr[2] : pr[1];
+  $("hourly").value = pr[0];
+  $("priceHint").textContent = yr ? "Per PTU per year." : "Per PTU per month.";
+}
+function costCalc(ptu){
+  const c = $("cost"); c.innerHTML = "";
+  const kpi = (l,v,main)=>{const d=document.createElement("div");d.className="kpi"+(main?" main":"");d.innerHTML='<div class="v"></div><div class="l"></div>';d.firstChild.textContent=v;d.lastChild.textContent=l;c.appendChild(d);};
+  const yr = $("term").value==="year", price = num("price"), hr = num("hourly");
+  if (!Number.isFinite(ptu)) { $("costSteps").textContent = "No valid PTU count to price."; return; }
+  const monthly = yr ? ptu*price/12 : ptu*price;
+  const yearly = yr ? ptu*price : ptu*price*12;
+  const hourlyMonth = ptu*hr*730;
+  const save = hourlyMonth>0 ? (1 - monthly/hourlyMonth)*100 : NaN;
+  kpi(yr ? "Yearly cost (1-year reservation)" : "Monthly cost (monthly reservation)", money(yr?yearly:monthly), true);
+  kpi(yr ? "Effective monthly cost" : "12-month cost", money(yr?monthly:yearly));
+  kpi("Hourly (no reservation) per month", money(hourlyMonth));
+  kpi("Saving vs hourly", Number.isFinite(save) ? fmt(save,1)+"%" : "—");
+  $("costSteps").textContent = (yr
+    ? "Yearly = "+fmt(ptu)+" PTU × "+money(price)+" = "+money(yearly)+"\nMonthly equivalent = "+money(yearly)+" ÷ 12 = "+money(monthly)
+    : "Monthly = "+fmt(ptu)+" PTU × "+money(price)+" = "+money(monthly)+"\n12 months = "+money(monthly)+" × 12 = "+money(yearly))
+    + "\nHourly comparison = "+fmt(ptu)+" PTU × "+money(hr)+" × 730 h = "+money(hourlyMonth)+" per month";
+}
+$("dtype").addEventListener("change", ()=>{setDefaultPrices();calc();});
+$("term").addEventListener("change", ()=>{setDefaultPrices();calc();});
+setDefaultPrices();
+
+function setMode(m){
+  mode = m;
+  $("tabPtu").setAttribute("aria-selected", m==="ptu");
+  $("tabRpm").setAttribute("aria-selected", m==="rpm");
+  $("inPtu").classList.toggle("hidden", m!=="ptu");
+  $("inRpm").classList.toggle("hidden", m!=="rpm");
+  calc();
+}
+$("tabPtu").addEventListener("click", ()=>setMode("ptu"));
+$("tabRpm").addEventListener("click", ()=>setMode("rpm"));
+document.querySelectorAll("input,select").forEach(el=>{el.addEventListener("input",calc);el.addEventListener("change",calc);});
+calc();
+</script>
+</body>
+</html>
